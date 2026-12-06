@@ -1,0 +1,17 @@
+{
+  "FlydigiOBSlink Integration": true,
+  "mouse": {
+    "scrollAnimation": { "enabled": true, "durationMs": 140, "minimumScale": 0.10 },
+    "sensitivity": 1,
+    "accent": "#61e8dc",
+    "background": "rgba(12, 20, 29, .76)",
+    "glow": { "enabled": true, "color": "#61e8dc", "opacity": 0.46, "radius": 230, "fadeMs": 145 },
+    "autoHide": { "enabled": false, "idleMs": 3000, "direction": "left", "slideMs": 280 }
+  },
+  "keyboard": {
+    "accent": "#61e8dc",
+    "background": "rgba(12, 20, 29, .76)",
+    "glow": { "enabled": true, "color": "#61e8dc", "opacity": 0.25, "radius": 22, "fadeMs": 140 },
+    "autoHide": { "enabled": false, "idleMs": 3000, "direction": "down", "slideMs": 280 }
+  }
+}

@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>InputUI Keyboard</title>
+<script>
+  if (location.protocol === 'file:') {
+    location.replace('http://127.0.0.1:39574/keyboard');
+  }
+</script>
+<style>
+  :root {
+    --accent: #61e8dc;
+    --background: rgba(12, 20, 29, .76);
+  }
+  html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
+  .overlay { position: absolute; inset: 0; }
+  .panel {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    display: grid;
+    box-sizing: border-box;
+    width: 628px;
+    height: 230px;
+    padding: 11px;
+    gap: 5px;
+    grid-template-rows: repeat(5, 1fr);
+    border: 1.5px solid rgba(150, 223, 220, .44);
+    border-radius: 19px;
+    background: var(--background);
+    font: 600 14px/1 system-ui, sans-serif;
+  }
+  .row { display: flex; gap: 5px; min-height: 0; }
+  kbd {
+    display: grid;
+    place-items: center;
+    flex: var(--units) 1 0;
+    min-width: 0;
+    border: 1px solid color-mix(in srgb, var(--accent) 23%, transparent);
+    border-radius: 10px;
+    color: #e1f1f2;
+    background: rgba(174, 226, 228, .045);
+    font: inherit;
+    transition: transform 105ms ease-out, background-color var(--glow-fade) ease-out,
+      border-color var(--glow-fade) ease-out, box-shadow var(--glow-fade) ease-out;
+  }
+  kbd.active {
+    border-color: color-mix(in srgb, var(--glow-color) var(--glow-border), transparent);
+    background: color-mix(in srgb, var(--glow-color) var(--glow-fill), transparent);
+    box-shadow: inset 0 0 var(--glow-radius) color-mix(in srgb, var(--glow-color) var(--glow-strength), transparent);
+    transition-duration: 25ms;
+  }
+  kbd.pressed { transform: scale(.89); transition-duration: 25ms; }
+  .modifier { font-size: 11px; }
+</style>
+<div class="overlay"><div class="panel" role="group" aria-label="Keyboard input"></div></div>
+<script src="/overlay-config.js"></script>
+<script>
+  async function start() {
+    const settings = await InputUIConfig.load('keyboard');
+    const updateVisibility = InputUIConfig.autoHide(document.querySelector('.overlay'), settings.autoHide, settings.integration, 'keyboard');
+    let previousCaps;
+    const layout = [
+      [[27, 'Esc'], [192, '`'], [49, '1'], [50, '2'], [51, '3'], [52, '4'], [53, '5'],
+        [54, '6'], [55, '7'], [56, '8'], [57, '9'], [48, '0'], [189, '−'], [187, '='], [8, 'Backspace', 1.8]],
+      [[9, 'Tab', 1.45], [81, 'Q'], [87, 'W'], [69, 'E'], [82, 'R'], [84, 'T'], [89, 'Y'],
+        [85, 'U'], [73, 'I'], [79, 'O'], [80, 'P'], [219, '['], [221, ']'], [220, '\\', 1.55]],
+      [[20, 'Caps Lock', 1.85], [65, 'A'], [83, 'S'], [68, 'D'], [70, 'F'], [71, 'G'],
+        [72, 'H'], [74, 'J'], [75, 'K'], [76, 'L'], [186, ';'], [222, "'"], [13, 'Enter', 2.1]],
+      [[160, 'Shift', 2.15], [90, 'Z'], [88, 'X'], [67, 'C'], [86, 'V'], [66, 'B'], [78, 'N'],
+        [77, 'M'], [188, ','], [190, '.'], [191, '/'], [161, 'Shift', 1.65], [38, '↑']],
+      [[162, 'Ctrl', 1.25], [91, 'Win', 1.25], [164, 'Alt', 1.25], [32, 'Space', 6],
+        [165, 'Alt', 1.25], [163, 'Ctrl', 1.25], [37, '←'], [40, '↓'], [39, '→']]
+    ];
+    const panel = document.querySelector('.panel');
+    const glow = settings.glow;
+    panel.style.setProperty('--accent', settings.accent);
+    panel.style.setProperty('--background', settings.background);
+    panel.style.setProperty('--glow-color', glow.color);
+    panel.style.setProperty('--glow-radius', `${glow.radius}px`);
+    panel.style.setProperty('--glow-fade', `${glow.fadeMs}ms`);
+    panel.style.setProperty('--glow-strength', `${glow.opacity * 100}%`);
+    panel.style.setProperty('--glow-fill', `${glow.opacity * 88}%`);
+    panel.style.setProperty('--glow-border', `${Math.min(100, glow.opacity * 400)}%`);
+    const keys = new Map();
+    for (const row of layout) {
+      const group = document.createElement('div');
+      group.className = 'row';
+      for (const [code, label, units = 1] of row) {
+        const key = document.createElement('kbd');
+        key.dataset.key = code;
+        key.textContent = label;
+        key.style.setProperty('--units', units);
+        if (label.length > 1) key.classList.add('modifier');
+        keys.set(code, key);
+        group.append(key);
+      }
+      panel.append(group);
+    }
+
+    function resize() {
+      panel.style.transform = `translate(-50%, -50%) scale(${Math.min(innerWidth / 640, innerHeight / 242)})`;
+    }
+
+    function display(pressed, caps) {
+      const down = new Set(pressed);
+      for (const [code, key] of keys) {
+        const isDown = down.has(code);
+        key.classList.toggle('pressed', isDown);
+        key.classList.toggle('active', glow.enabled && (isDown || (code === 20 && caps)));
+      }
+    }
+
+    async function poll() {
+      let delay = 16;
+      try {
+        const response = await fetch('/keys', { signal: AbortSignal.timeout(650) });
+        if (!response.ok) throw new Error('Keyboard capture unavailable');
+        const state = await response.json();
+        display(state.pressed, state.caps);
+        updateVisibility(state.pressed.length > 0 || (previousCaps !== undefined && previousCaps !== state.caps), state.integration);
+        previousCaps = state.caps;
+        panel.dataset.connected = 'true';
+      } catch {
+        display([], false);
+        updateVisibility(false);
+        panel.dataset.connected = 'false';
+        delay = 350;
+      } finally {
+        setTimeout(poll, delay);
+      }
+    }
+
+    addEventListener('resize', resize);
+    resize();
+    poll();
+  }
+  if (location.protocol !== 'file:') start();
+</script>
+</html>

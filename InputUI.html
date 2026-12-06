@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>InputUI</title>
+<script>
+  if (location.protocol === 'file:') location.replace('http://127.0.0.1:39574/');
+</script>
+<style>
+  html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
+  .overlay { position: absolute; inset: 0; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+<div class="overlay"><canvas aria-label="Mouse movement"></canvas></div>
+<script src="/overlay-config.js"></script>
+<script>
+  async function start() {
+    const settings = await InputUIConfig.load('mouse');
+    const updateVisibility = InputUIConfig.autoHide(document.querySelector('.overlay'), settings.autoHide, settings.integration, 'mouse');
+    const canvas = document.querySelector('canvas');
+    const ctx = canvas.getContext('2d');
+    const limit = (value, max) => Math.max(-max, Math.min(max, value));
+    let input, targetX = 0, targetY = 0, dotX = 0, dotY = 0, lastFrame;
+    const { enabled: scrollAnimationEnabled, durationMs: rollDuration,
+      minimumScale: smallestPanelScale } = settings.scrollAnimation;
+    let roll, nextRoll = 0;
+    const buttons = [
+      { key: 'left', side: -1, held: false, glow: 0 },
+      { key: 'right', side: 1, held: false, glow: 0 }
+    ];
+    let width, height;
+
+    function resize() {
+      width = canvas.clientWidth;
+      height = canvas.clientHeight;
+      const dpr = devicePixelRatio || 1;
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    async function poll() {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 650);
+      let delay = 16;
+      try {
+        const response = await fetch('/motion', { cache: 'no-store', signal: controller.signal });
+        if (!response.ok) throw new Error('Mouse bridge unavailable');
+        const next = await response.json();
+        let activity = false;
+        if (input && next.session === input.session) {
+          activity = next.x !== input.x || next.y !== input.y;
+          const wheelDelta = (next.wheel ?? 0) - (input.wheel ?? 0);
+          if (wheelDelta) {
+            if (scrollAnimationEnabled) {
+              const direction = wheelDelta > 0 ? -1 : 1;
+              if (roll) nextRoll = direction;
+              else roll = { direction, start: performance.now() };
+            }
+            activity = true;
+          }
+          const scale = 0.36 * settings.sensitivity;
+          targetX = limit(targetX + (next.x - input.x) * scale, 112);
+          targetY = limit(targetY + (next.y - input.y) * scale, 42);
+          for (const button of buttons) {
+            if (Math.floor(next[button.key] / 2) > Math.floor(input[button.key] / 2)) {
+              button.glow = 1;
+              activity = true;
+            }
+          }
+        }
+        for (const button of buttons) button.held = Boolean(next[button.key] % 2);
+        updateVisibility(activity || buttons.some(button => button.held), next.integration);
+        input = next;
+      } catch {
+        input = undefined;
+        for (const button of buttons) button.held = false;
+        updateVisibility(false);
+        delay = 350;
+      } finally {
+        clearTimeout(timeout);
+        setTimeout(poll, delay);
+      }
+    }
+
+    function drawPanel(offset, zoom) {
+      ctx.save();
+      ctx.translate(width / 2, height / 2 + offset);
+      const scale = Math.min(width / 320, height / 152) * zoom;
+      ctx.scale(scale, scale);
+
+      ctx.beginPath();
+      ctx.roundRect(-154, -70, 308, 140, 19);
+      ctx.fillStyle = settings.background;
+      ctx.fill();
+      ctx.save();
+      ctx.clip();
+      for (const button of buttons) {
+        const { enabled, color, opacity, radius } = settings.glow;
+        if (!enabled || button.glow < 0.005) continue;
+        const center = button.side * 77;
+        const glow = ctx.createRadialGradient(center, 0, 0, center, 0, radius);
+        glow.addColorStop(0, color);
+        glow.addColorStop(0.22, `color-mix(in srgb, ${color} 87%, transparent)`);
+        glow.addColorStop(0.48, `color-mix(in srgb, ${color} 48%, transparent)`);
+        glow.addColorStop(0.75, `color-mix(in srgb, ${color} 12%, transparent)`);
+        glow.addColorStop(1, 'transparent');
+        ctx.globalAlpha = button.glow * opacity;
+        ctx.fillStyle = glow;
+        ctx.fillRect(-154, -70, 308, 140);
+      }
+      ctx.restore();
+      ctx.strokeStyle = 'rgba(150, 223, 220, .44)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(-126, 0); ctx.lineTo(126, 0);
+      ctx.moveTo(0, -51); ctx.lineTo(0, 51);
+      ctx.strokeStyle = 'rgba(174, 226, 228, .17)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(0, 0); ctx.lineTo(dotX, dotY);
+      ctx.strokeStyle = settings.accent;
+      ctx.globalAlpha = 0.42;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      ctx.beginPath();
+      ctx.arc(dotX, dotY, 10, 0, Math.PI * 2);
+      ctx.strokeStyle = settings.accent;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(dotX, dotY, 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = settings.accent;
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function draw(time) {
+      const dt = Math.min(time - (lastFrame ?? time), 50);
+      lastFrame = time;
+      targetX *= Math.exp(-dt / 105);
+      targetY *= Math.exp(-dt / 105);
+      const follow = 1 - Math.exp(-dt / 30);
+      dotX += (targetX - dotX) * follow;
+      dotY += (targetY - dotY) * follow;
+      const fadeMs = settings.glow.fadeMs;
+      for (const button of buttons) {
+        button.glow = button.held ? 1 : fadeMs === 0 ? 0 : button.glow * Math.exp(-dt / fadeMs);
+      }
+
+      ctx.clearRect(0, 0, width, height);
+      if (roll && time - roll.start >= rollDuration) {
+        roll = nextRoll ? { direction: nextRoll, start: time } : undefined;
+        nextRoll = 0;
+      }
+      if (roll) {
+        const t = Math.max(0, (time - roll.start) / rollDuration);
+        const progress = t * t * (3 - 2 * t);
+        const travel = roll.direction * height;
+        drawPanel(travel * progress, 1 - (1 - smallestPanelScale) * progress);
+        drawPanel(travel * (progress - 1), smallestPanelScale + (1 - smallestPanelScale) * progress);
+      } else {
+        drawPanel(0, 1);
+      }
+      requestAnimationFrame(draw);
+    }
+
+    addEventListener('resize', resize);
+    resize();
+    poll();
+    requestAnimationFrame(draw);
+  }
+  if (location.protocol !== 'file:') start();
+</script>
+</html>
