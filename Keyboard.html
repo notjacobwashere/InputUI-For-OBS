@@ -60,7 +60,9 @@
   async function start() {
     const settings = await InputUIConfig.load('keyboard');
     const updateVisibility = InputUIConfig.autoHide(document.querySelector('.overlay'), settings.autoHide, settings.integration, 'keyboard');
-    let previousCaps;
+    const tapMs = 55;
+    const pulses = new Map();
+    let previousState;
     const layout = [
       [[27, 'Esc'], [192, '`'], [49, '1'], [50, '2'], [51, '3'], [52, '4'], [53, '5'],
         [54, '6'], [55, '7'], [56, '8'], [57, '9'], [48, '0'], [189, '−'], [187, '='], [8, 'Backspace', 1.8]],
@@ -103,10 +105,11 @@
       panel.style.transform = `translate(-50%, -50%) scale(${Math.min(innerWidth / 640, innerHeight / 242)})`;
     }
 
-    function display(pressed, caps) {
-      const down = new Set(pressed);
+    function display(down, caps, now) {
       for (const [code, key] of keys) {
-        const isDown = down.has(code);
+        const isHeld = down.has(code);
+        if (isHeld || (pulses.get(code) ?? 0) <= now) pulses.delete(code);
+        const isDown = isHeld || pulses.has(code);
         key.classList.toggle('pressed', isDown);
         key.classList.toggle('active', glow.enabled && (isDown || (code === 20 && caps)));
       }
@@ -118,12 +121,27 @@
         const response = await fetch('/keys', { signal: AbortSignal.timeout(650) });
         if (!response.ok) throw new Error('Keyboard capture unavailable');
         const state = await response.json();
-        display(state.pressed, state.caps);
-        updateVisibility(state.pressed.length > 0 || (previousCaps !== undefined && previousCaps !== state.caps), state.integration);
-        previousCaps = state.caps;
+        const now = performance.now();
+        const sameSession = previousState && previousState.session === state.session;
+        const down = new Set(state.pressed);
+        if (!sameSession) pulses.clear();
+        if (sameSession && state.pressCounts && previousState.pressCounts) {
+          for (const code of keys.keys()) {
+            if (!down.has(code) &&
+                (state.pressCounts[code] ?? 0) !== (previousState.pressCounts[code] ?? 0)) {
+              pulses.set(code, now + tapMs);
+            }
+          }
+        }
+        display(down, state.caps, now);
+        const capsChanged = sameSession && previousState.caps !== state.caps;
+        updateVisibility(down.size > 0 || pulses.size > 0 || capsChanged, state.integration);
+        previousState = state;
         panel.dataset.connected = 'true';
       } catch {
-        display([], false);
+        previousState = undefined;
+        pulses.clear();
+        display(new Set(), false, performance.now());
         updateVisibility(false);
         panel.dataset.connected = 'false';
         delay = 350;
