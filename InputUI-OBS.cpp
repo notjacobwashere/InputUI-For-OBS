@@ -1,8 +1,10 @@
 #include <winsock2.h>
 #include <windows.h>
-#include <shlobj.h>
+#include "KeyboardState.h"
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <regex>
@@ -22,7 +24,7 @@ std::atomic<long long> wheelTotal{0};
 // The low bit is the held state. Each press also advances the counter so
 // the browser can show a click that started and ended between polls.
 std::atomic<unsigned long long> leftButton{0}, rightButton{0};
-std::atomic<bool> heldKeys[256]{};
+std::atomic<std::uint32_t> keyStates[256]{};
 std::atomic<bool> capsLock{false};
 std::atomic<ULONGLONG> mouseActivity{0}, keyboardActivity{0}, controllerActivity{0}, controllerHeartbeat{0};
 constexpr ULONGLONG controllerEchoMs = 220;
@@ -36,14 +38,14 @@ constexpr USHORT displayedKeys[] = {
     VK_LCONTROL, VK_LWIN, VK_LMENU, VK_SPACE, VK_RMENU, VK_RCONTROL, VK_LEFT, VK_DOWN, VK_RIGHT
 };
 std::string session;
-std::wstring overlayFolder;
+std::filesystem::path overlayFolder;
 std::atomic<int> cursorMonitor{0};
-bool capsKeyDown = false;
+bool physicalKeys[256]{};
 
 void loadCursorMonitor()
 {
     int selection = 0;
-    std::ifstream file((overlayFolder + L"InputUI.config.json").c_str(), std::ios::binary);
+    std::ifstream file(overlayFolder / L"InputUI.config.json", std::ios::binary);
     if (file) {
         const std::string config{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
         static const std::regex setting(R"json("cursorMonitor"\s*:\s*"(primary|DISPLAY([1-9][0-9]?))")json",
@@ -90,13 +92,16 @@ void updateKey(const RAWKEYBOARD &keyboard)
     if (key == VK_MENU) key = extended ? VK_RMENU : VK_LMENU;
     if (key == 0 || key >= 255) return;
     const bool down = !(keyboard.Flags & RI_KEY_BREAK);
-    if (key == VK_CAPITAL) {
-        if (down && !capsKeyDown) capsLock.store(!capsLock.load());
-        capsKeyDown = down;
-    }
-    const bool accepted = down && cursorOnMonitor();
-    const bool wasDown = heldKeys[key].exchange(accepted);
-    if (accepted && !wasDown) noteDesktopActivity(keyboardActivity);
+    const bool newPress = down && !physicalKeys[key];
+    physicalKeys[key] = down;
+    if (newPress && key == VK_CAPITAL) capsLock.store(!capsLock.load());
+    auto &state = keyStates[key];
+    const auto previous = state.load();
+    const bool accepted = newPress && cursorOnMonitor();
+    const bool displayed = accepted &&
+        std::find(std::begin(displayedKeys), std::end(displayedKeys), key) != std::end(displayedKeys);
+    if (accepted) noteDesktopActivity(keyboardActivity);
+    state.store(keyboard::transition(previous, down && (accepted || keyboard::held(previous)), displayed));
 }
 
 LRESULT CALLBACK mouseWindow(HWND window, UINT message, WPARAM wp, LPARAM lp)
@@ -252,24 +257,33 @@ void respond(SOCKET client)
         status = "200 OK";
         headers += "Content-Type: application/json\r\n";
         const bool allowed = cursorOnMonitor();
-        const bool shift = heldKeys[VK_LSHIFT].load() || heldKeys[VK_RSHIFT].load();
-        const bool ctrl = heldKeys[VK_LCONTROL].load() || heldKeys[VK_RCONTROL].load();
-        const bool compactKeys[] = {heldKeys['Q'].load(), heldKeys['W'].load(), heldKeys['E'].load(),
-            heldKeys['R'].load(), heldKeys['A'].load(), heldKeys['S'].load(), heldKeys['D'].load(),
-            shift, ctrl, heldKeys[VK_SPACE].load()};
+        std::uint32_t snapshot[256]{};
+        for (const auto key : displayedKeys) snapshot[key] = keyStates[key].load();
+        const auto held = [&](USHORT key) { return allowed && keyboard::held(snapshot[key]); };
+        const bool compactKeys[] = {held('Q'), held('W'), held('E'), held('R'), held('A'),
+            held('S'), held('D'), held(VK_LSHIFT) || held(VK_RSHIFT),
+            held(VK_LCONTROL) || held(VK_RCONTROL), held(VK_SPACE)};
         unsigned compact = 0;
         for (unsigned i = 0; i < ARRAYSIZE(compactKeys); ++i)
             if (compactKeys[i]) compact |= 1u << i;
-        body = "{\"held\":" + std::to_string(allowed ? compact : 0) + ",\"caps\":" +
-               (allowed && capsLock.load() ? "true" : "false") +
+        body = "{\"session\":\"" + session + "\",\"held\":" + std::to_string(compact) +
+               ",\"caps\":" + (allowed && capsLock.load() ? "true" : "false") +
                ",\"cursorAllowed\":" + (allowed ? "true" : "false") + ",\"pressed\":[";
         const char *separator = "";
         for (const auto key : displayedKeys) {
-            if (!allowed || !heldKeys[key].load()) continue;
+            if (!held(key)) continue;
             body += separator + std::to_string(key);
             separator = ",";
         }
-        body += "],\"integration\":" + integrationState() + "}";
+        body += "],\"pressCounts\":{";
+        separator = "";
+        for (const auto key : displayedKeys) {
+            const auto count = keyboard::presses(snapshot[key]);
+            if (!count) continue;
+            body += separator + std::string("\"") + std::to_string(key) + "\":" + std::to_string(count);
+            separator = ",";
+        }
+        body += "},\"integration\":" + integrationState() + "}";
     } else if (!overlayFolder.empty()) {
         struct Asset { const char *request; const wchar_t *file; const char *type; };
         constexpr Asset assets[] = {
@@ -280,7 +294,7 @@ void respond(SOCKET client)
         };
         for (const auto &asset : assets) {
             if (line.rfind(asset.request, 0) != 0) continue;
-            std::ifstream file((overlayFolder + asset.file).c_str(), std::ios::binary);
+            std::ifstream file(overlayFolder / asset.file, std::ios::binary);
             if (file) {
                 status = "200 OK";
                 headers += std::string("Content-Type: ") + asset.type + "; charset=utf-8\r\n";
@@ -338,11 +352,15 @@ extern "C" __declspec(dllexport) bool obs_module_load()
     try {
         GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                            reinterpret_cast<LPCWSTR>(&plugin), &plugin);
-        PWSTR downloads = nullptr;
-        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &downloads))) {
-            overlayFolder = std::wstring(downloads) + L"\\OBS\\InputUI\\";
-            CoTaskMemFree(downloads);
+        std::wstring modulePath(32768, L'\0');
+        const DWORD length = GetModuleFileNameW(plugin, modulePath.data(),
+                                                static_cast<DWORD>(modulePath.size()));
+        if (!length || length >= modulePath.size()) {
+            cleanup();
+            return false;
         }
+        modulePath.resize(length);
+        overlayFolder = std::filesystem::path(modulePath).parent_path() / L"data";
         loadCursorMonitor();
         session = "obs-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64());
         listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);

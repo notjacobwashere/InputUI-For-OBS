@@ -1,0 +1,97 @@
+INPUTUI FOR OBS — WINDOWS INSTALL GUIDE
+======================================
+
+You need Windows x64 and OBS Studio 33 or later.
+InputUI adds separate mouse and keyboard displays to an OBS scene. You
+do not need to run an installer, PowerShell, or a batch file.
+
+1. EXTRACT AND COPY THE PLUGIN
+-----------------------------
+1. Close OBS Studio completely. In File Explorer, right-click the ZIP,
+   choose Extract All, and open the extracted folder.
+2. Press Windows+E to open File Explorer. Click its address bar, paste
+   %ProgramData%\obs-studio
+   and press Enter. Open the plugins folder. If it is missing, create
+   a folder named plugins (right-click > New > Folder).
+3. Copy the extracted InputUI folder into plugins. If Windows asks for
+   administrator permission to copy it, choose Continue. Open the copied
+   folder and check that it contains InputUI.dll and a data folder.
+
+For portable OBS only, use the plugins folder next to the bin and data
+folders in your portable OBS installation instead of ProgramData.
+Create that plugins folder if needed.
+
+UPGRADING AN EXISTING INSTALL?
+Before step 3, copy your existing InputUI.config.json somewhere safe.
+For v1.0.0 or v1.0.1, look in Downloads\OBS\InputUI. Otherwise, look in
+the installed InputUI\data folder. While OBS is closed, move the old
+InputUI plugin folder out of the OBS plugins directory. After step 3,
+copy your saved config into InputUI\data, replacing the default copy.
+If your Browser Sources point to old local HTML files, switch to the URLs
+below or select the matching HTML files from the new InputUI\data folder.
+
+2. ADD THE MOUSE AND KEYBOARD TO YOUR SCENE
+------------------------------------------
+1. Open OBS normally, with third-party plugins enabled. Select the scene
+   where you want the overlay. Under Sources, click + > Browser. Choose
+   Create new and name it InputUI Mouse.
+2. Leave Local file unchecked. Enter http://127.0.0.1:39574/ in URL.
+   Set Width to 320 and Height to 152, then click OK.
+3. Repeat for InputUI Keyboard. Enter http://127.0.0.1:39574/keyboard
+   in URL. Set Width to 640 and Height to 242. Click OK and drag each
+   panel into place in the OBS preview.
+
+Move and click the mouse, then press a few keys to check both panels.
+Keep the Browser Sources above Game Capture or Display Capture in the
+Sources list. Both URLs belong in OBS, and they work while OBS is open.
+
+OPTIONAL — LIMIT INPUT TO ONE MONITOR
+------------------------------------
+In InputUI\data\InputUI.config.json, set the top-level "cursorMonitor"
+to "primary" for the primary display, "DISPLAY2" for a specific Windows
+display device, or "any" for all displays. Both panels slide away when
+the cursor leaves the chosen screen. On return, each panel wakes from
+its own input. See README.md for how to list Windows display names.
+
+3. OPTIONAL — CONNECT YOUR FLYDIGI CONTROLLER OVERLAY
+----------------------------------------------------
+You need the separate Flydigi controller overlay and Flydigi Key Mapper.
+The ZIP includes replacement files for the OBS Link helper.
+
+1. Close OBS and exit Flydigi OBS Link if it is running. Open
+   Flydigi-OBS-Link-update in the extracted ZIP. Copy both files
+   into your existing controller overlay folder and replace the old
+   copies. Keep the helper EXE, startup Lua file, loader folder, and
+   FlydigiOBSLink.config.json together. That controller folder can live
+   anywhere, including a different drive.
+2. Open InputUI.config.json in your installed InputUI\data folder with
+   Notepad. Check that "FlydigiOBSlink Integration" is true. In the
+   controller folder, open FlydigiOBSLink.config.json and check that
+   "InputUI Integration" is true. Save both as .json files.
+3. Connect your Flydigi controller over USB and open Flydigi Key Mapper.
+   Open OBS. To start the helper, double-click Flydigi OBS Link.exe, or
+   use Tools > Scripts > + and select flydigi-obs-startup.lua from your
+   controller folder to launch it automatically with the scene collection.
+   For the controller Browser Source, check Local file and browse to
+   loader\index.html in the controller folder. Set Width to 750,
+   Height to 630, and the custom frame rate to 60 FPS.
+
+If you move the controller folder later, update its Browser Source's
+Local file path and remove and re-add its Lua script in Tools > Scripts.
+Refresh the Browser Sources after changing settings. For a handoff check,
+press a controller button, then use the mouse or keyboard. The controller
+should slide away and the InputUI panel for the device you used should return.
+
+IF SOMETHING LOOKS WRONG
+------------------------
+- Both InputUI panels are blank. Recheck the installed DLL path. It
+  should end in plugins\InputUI\InputUI.dll, with data alongside the DLL.
+  Restart OBS and make sure you didn't start it in Safe Mode.
+- One panel is blank. Open its Properties, check the URL and dimensions,
+  and click Refresh cache of current page. Check the eye icon beside the
+  source and move it above your capture source.
+- The controller appears but extra buttons do not light up. Check that
+  Flydigi Key Mapper shows Pressed for those buttons and that Flydigi
+  OBS Link is running. Open the mapper window once if it started minimized.
+- If the issue persists, OBS's Help > Log Files > View Current Log can
+  help you check whether InputUI loaded.
