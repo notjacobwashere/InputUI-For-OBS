@@ -61,6 +61,7 @@
     const settings = await InputUIConfig.load('keyboard');
     const updateVisibility = InputUIConfig.autoHide(document.querySelector('.overlay'), settings.autoHide, settings.integration, 'keyboard');
     let previousCaps;
+    let lastState;
     const layout = [
       [[27, 'Esc'], [192, '`'], [49, '1'], [50, '2'], [51, '3'], [52, '4'], [53, '5'],
         [54, '6'], [55, '7'], [56, '8'], [57, '9'], [48, '0'], [189, '−'], [187, '='], [8, 'Backspace', 1.8]],
@@ -118,13 +119,15 @@
         const response = await fetch('/keys', { signal: AbortSignal.timeout(650) });
         if (!response.ok) throw new Error('Keyboard capture unavailable');
         const state = await response.json();
+        lastState = state;
         display(state.pressed, state.caps);
-        updateVisibility(state.pressed.length > 0 || (previousCaps !== undefined && previousCaps !== state.caps), state.integration);
-        previousCaps = state.caps;
+        updateVisibility(state.pressed.length > 0 || (previousCaps !== undefined && previousCaps !== state.caps),
+          state.integration, state.cursorAllowed);
+        previousCaps = state.cursorAllowed === false ? undefined : state.caps;
         panel.dataset.connected = 'true';
       } catch {
         display([], false);
-        updateVisibility(false);
+        updateVisibility(false, lastState?.integration, lastState?.cursorAllowed);
         panel.dataset.connected = 'false';
         delay = 350;
       } finally {

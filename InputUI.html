@@ -47,6 +47,17 @@
         const response = await fetch('/motion', { cache: 'no-store', signal: controller.signal });
         if (!response.ok) throw new Error('Mouse bridge unavailable');
         const next = await response.json();
+        if (next.cursorAllowed === false) {
+          input = next;
+          targetX = targetY = dotX = dotY = nextRoll = 0;
+          roll = undefined;
+          for (const button of buttons) {
+            button.held = false;
+            button.glow = 0;
+          }
+          updateVisibility(false, next.integration, false);
+          return;
+        }
         let activity = false;
         if (input && next.session === input.session) {
           activity = next.x !== input.x || next.y !== input.y;
@@ -73,9 +84,9 @@
         updateVisibility(activity || buttons.some(button => button.held), next.integration);
         input = next;
       } catch {
+        updateVisibility(false, input?.integration, input?.cursorAllowed);
         input = undefined;
         for (const button of buttons) button.held = false;
-        updateVisibility(false);
         delay = 350;
       } finally {
         clearTimeout(timeout);

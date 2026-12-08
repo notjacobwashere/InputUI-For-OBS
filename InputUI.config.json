@@ -1,4 +1,5 @@
 {
+  "cursorMonitor": "any",
   "FlydigiOBSlink Integration": true,
   "mouse": {
     "scrollAnimation": { "enabled": true, "durationMs": 140, "minimumScale": 0.10 },

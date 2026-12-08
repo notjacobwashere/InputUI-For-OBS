@@ -60,10 +60,10 @@ const InputUIConfig = (() => {
   }
 
   function autoHide(element, settings, linkEnabled, device) {
-    if (!settings.enabled && !linkEnabled) return () => {};
     let timer;
     let hidden = false;
     let blocked = false;
+    let offscreen = false;
     let lastActivity;
     element.style.transition = `transform ${settings.slideMs}ms ease-in-out`;
 
@@ -73,19 +73,24 @@ const InputUIConfig = (() => {
       element.style.transform = hidden ? directions[settings.direction] : 'translate(0, 0)';
     }
 
-    function update(active, link) {
+    function update(active, link, cursorAllowed = true) {
       const connected = linkEnabled && link?.connected;
+      const desktopActivity = connected && link.active === 'desktop' ? link[device + 'Activity'] || undefined : undefined;
       const shouldBlock = connected && link.active === 'controller';
-      if (shouldBlock) {
+      if (shouldBlock || !cursorAllowed) {
         clearTimeout(timer);
         timer = undefined;
-        blocked = true;
+        blocked ||= shouldBlock;
+        offscreen ||= !cursorAllowed;
+        lastActivity = desktopActivity;
         setHidden(true);
         return;
       }
-      const desktopActivity = connected && link.active === 'desktop' ? link[device + 'Activity'] || undefined : undefined;
+      const ownActivity = desktopActivity !== undefined && desktopActivity !== lastActivity;
+      if (offscreen && !active && !ownActivity) return;
+      offscreen = false;
       if (blocked && connected && desktopActivity === undefined) return;
-      active ||= blocked || (desktopActivity !== undefined && desktopActivity !== lastActivity);
+      active ||= blocked || ownActivity;
       blocked = false;
       lastActivity = desktopActivity;
       if (active) {

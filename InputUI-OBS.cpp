@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <regex>
 #include <string>
 #include <thread>
 
@@ -36,6 +37,36 @@ constexpr USHORT displayedKeys[] = {
 };
 std::string session;
 std::wstring overlayFolder;
+std::atomic<int> cursorMonitor{0};
+bool capsKeyDown = false;
+
+void loadCursorMonitor()
+{
+    int selection = 0;
+    std::ifstream file((overlayFolder + L"InputUI.config.json").c_str(), std::ios::binary);
+    if (file) {
+        const std::string config{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+        static const std::regex setting(R"json("cursorMonitor"\s*:\s*"(primary|DISPLAY([1-9][0-9]?))")json",
+                                        std::regex_constants::icase);
+        std::smatch value;
+        if (std::regex_search(config, value, setting))
+            selection = value[2].matched ? std::stoi(value[2].str()) : -1;
+    }
+    cursorMonitor.store(selection);
+}
+
+bool cursorOnMonitor()
+{
+    const int selection = cursorMonitor.load();
+    if (selection == 0) return true;
+    POINT point{};
+    if (!GetCursorPos(&point)) return false;
+    MONITORINFOEXW monitor{};
+    monitor.cbSize = sizeof(monitor);
+    if (!GetMonitorInfoW(MonitorFromPoint(point, MONITOR_DEFAULTTONULL), &monitor)) return false;
+    return selection == -1 ? (monitor.dwFlags & MONITORINFOF_PRIMARY) != 0 :
+        monitor.szDevice == L"\\\\.\\DISPLAY" + std::to_wstring(selection);
+}
 
 void noteDesktopActivity(std::atomic<ULONGLONG> &device)
 {
@@ -59,11 +90,13 @@ void updateKey(const RAWKEYBOARD &keyboard)
     if (key == VK_MENU) key = extended ? VK_RMENU : VK_LMENU;
     if (key == 0 || key >= 255) return;
     const bool down = !(keyboard.Flags & RI_KEY_BREAK);
-    const bool wasDown = heldKeys[key].exchange(down);
-    if (down && !wasDown) {
-        noteDesktopActivity(keyboardActivity);
-        if (key == VK_CAPITAL) capsLock.store(!capsLock.load());
+    if (key == VK_CAPITAL) {
+        if (down && !capsKeyDown) capsLock.store(!capsLock.load());
+        capsKeyDown = down;
     }
+    const bool accepted = down && cursorOnMonitor();
+    const bool wasDown = heldKeys[key].exchange(accepted);
+    if (accepted && !wasDown) noteDesktopActivity(keyboardActivity);
 }
 
 LRESULT CALLBACK mouseWindow(HWND window, UINT message, WPARAM wp, LPARAM lp)
@@ -78,6 +111,11 @@ LRESULT CALLBACK mouseWindow(HWND window, UINT message, WPARAM wp, LPARAM lp)
         if (bytes == sizeof(input) &&
             input.header.dwType == RIM_TYPEMOUSE) {
             const auto flags = input.data.mouse.usButtonFlags;
+            if (!cursorOnMonitor()) {
+                leftButton.fetch_and(~1ULL);
+                rightButton.fetch_and(~1ULL);
+                return DefWindowProcW(window, message, wp, lp);
+            }
             if (flags & RI_MOUSE_WHEEL) wheelTotal.fetch_add(static_cast<SHORT>(input.data.mouse.usButtonData));
             constexpr USHORT activityFlags = RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_RIGHT_BUTTON_DOWN |
                 RI_MOUSE_MIDDLE_BUTTON_DOWN | RI_MOUSE_BUTTON_4_DOWN | RI_MOUSE_BUTTON_5_DOWN |
@@ -207,11 +245,13 @@ void respond(SOCKET client)
                    ",\"left\":" + std::to_string(leftButton.load()) +
                    ",\"right\":" + std::to_string(rightButton.load()) +
                    ",\"wheel\":" + std::to_string(wheelTotal.load()) +
+                   ",\"cursorAllowed\":" + (cursorOnMonitor() ? "true" : "false") +
                    ",\"integration\":" + integrationState() + "}";
         }
     } else if (line.rfind("GET /keys HTTP/1.", 0) == 0) {
         status = "200 OK";
         headers += "Content-Type: application/json\r\n";
+        const bool allowed = cursorOnMonitor();
         const bool shift = heldKeys[VK_LSHIFT].load() || heldKeys[VK_RSHIFT].load();
         const bool ctrl = heldKeys[VK_LCONTROL].load() || heldKeys[VK_RCONTROL].load();
         const bool compactKeys[] = {heldKeys['Q'].load(), heldKeys['W'].load(), heldKeys['E'].load(),
@@ -220,11 +260,12 @@ void respond(SOCKET client)
         unsigned compact = 0;
         for (unsigned i = 0; i < ARRAYSIZE(compactKeys); ++i)
             if (compactKeys[i]) compact |= 1u << i;
-        body = "{\"held\":" + std::to_string(compact) + ",\"caps\":" +
-               (capsLock.load() ? "true" : "false") + ",\"pressed\":[";
+        body = "{\"held\":" + std::to_string(allowed ? compact : 0) + ",\"caps\":" +
+               (allowed && capsLock.load() ? "true" : "false") +
+               ",\"cursorAllowed\":" + (allowed ? "true" : "false") + ",\"pressed\":[";
         const char *separator = "";
         for (const auto key : displayedKeys) {
-            if (!heldKeys[key].load()) continue;
+            if (!allowed || !heldKeys[key].load()) continue;
             body += separator + std::to_string(key);
             separator = ",";
         }
@@ -254,7 +295,13 @@ void respond(SOCKET client)
 
 void serve()
 {
+    auto nextSettingsCheck = GetTickCount64() + 1000;
     while (WaitForSingleObject(stopEvent, 0) == WAIT_TIMEOUT) {
+        const auto now = GetTickCount64();
+        if (now >= nextSettingsCheck) {
+            loadCursorMonitor();
+            nextSettingsCheck = now + 1000;
+        }
         fd_set readable;
         FD_ZERO(&readable);
         FD_SET(listener, &readable);
@@ -296,6 +343,7 @@ extern "C" __declspec(dllexport) bool obs_module_load()
             overlayFolder = std::wstring(downloads) + L"\\OBS\\InputUI\\";
             CoTaskMemFree(downloads);
         }
+        loadCursorMonitor();
         session = "obs-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64());
         listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         sockaddr_in address{};

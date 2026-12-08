@@ -5,6 +5,7 @@ InputUI is a Windows plugin for OBS Studio that displays global mouse and keyboa
 - The mouse panel shows motion, left and right click glows, and an animated panel swap when you scroll.
 - The compact keyboard lights and compresses each displayed key when held. Caps Lock stays lit while enabled.
 - Each panel has its own glow settings and can slide away when idle.
+- On a multi-monitor setup, both panels can follow input only while the cursor is on a chosen display.
 
 ## Install
 
@@ -27,6 +28,27 @@ Edit `InputUI.config.json` in the installed overlay folder, then refresh the aff
 - Each panel's `glow` settings control whether it glows, its color, opacity, radius, and fade time.
 - Each panel's `autoHide` settings control whether it hides, its idle time and slide duration in milliseconds, and its direction. Supported directions are `left`, `right`, `up`, and `down`.
 - The mouse also has `sensitivity`. Both panels have configurable accent and background colors.
+
+### Limit input to one display
+
+Set the top-level `cursorMonitor` in `InputUI.config.json`:
+
+| Value | Where input is accepted |
+| --- | --- |
+| `"any"` | All displays. This is the default, including for older configs. |
+| `"primary"` | The primary Windows display. |
+| `"DISPLAY2"` | A specific Windows display device. Replace the number with the one you want. |
+
+List the display device names in PowerShell:
+
+```powershell
+Add-Type -AssemblyName System.Windows.Forms
+[System.Windows.Forms.Screen]::AllScreens | Select-Object DeviceName, Primary, Bounds
+```
+
+Use `DISPLAY2` for a device named `\\.\DISPLAY2`. Both panels slide out when the cursor leaves the chosen display. When the cursor returns, mouse input wakes only the mouse panel and keyboard input wakes only the keyboard panel. Off-display input does not trigger the Flydigi handoff.
+
+OBS reads this setting about once a second. If you upgraded from v1.0.0, add `"cursorMonitor": "primary"` to the top level of your existing config to turn it on. The installer keeps existing configs.
 
 ### Optional Flydigi OBS Link handoff
 
